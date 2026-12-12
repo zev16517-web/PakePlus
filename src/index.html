@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Доска мыслей</title>
+<style>
+:root {
+  --bg-1: #0f0f1a; --bg-2: #16162a; --bg-3: #1c1c33;
+  --card-1: #2a2a44; --card-2: #22223a;
+  --card-hover-1: #32324f; --card-hover-2: #282845;
+  --border: #3d3d5c; --border-hover: #565676;
+  --accent: #8b6bff; --accent-glow: rgba(139,107,255,0.45);
+  --accent-soft: rgba(139,107,255,0.12);
+  --text: #ececf5; --text-dim: #a0a0bd; --muted: #6f6f92;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  overflow: hidden;
+  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: var(--text); user-select: none;
+  background:
+    radial-gradient(1200px 800px at 20% 10%, rgba(139,107,255,0.10), transparent 60%),
+    radial-gradient(1000px 900px at 90% 90%, rgba(80,180,255,0.07), transparent 55%),
+    linear-gradient(180deg, var(--bg-1), var(--bg-2) 60%, var(--bg-3));
+}
+#viewport { position: fixed; inset: 0; overflow: hidden; cursor: grab; }
+#viewport.panning { cursor: grabbing; }
+#bg-grid {
+  position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background-image: radial-gradient(circle, rgba(255,255,255,0.035) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(ellipse at center, black 30%, transparent 85%);
+  -webkit-mask-image: radial-gradient(ellipse at center, black 30%, transparent 85%);
+}
+#svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; z-index: 1; pointer-events: none; }
+#nodesLayer { position: absolute; inset: 0; transform-origin: 0 0; pointer-events: none; z-index: 2; }
+
+.node {
+  position: absolute; width: 224px;
+  background: linear-gradient(160deg, var(--card-1), var(--card-2));
+  border: 1px solid var(--border); border-radius: 14px;
+  padding: 30px 16px 14px;
+  box-shadow: 0 1px 0 rgba(255,255,255,0.05) inset, 0 12px 28px -8px rgba(0,0,0,0.55), 0 2px 6px rgba(0,0,0,0.25);
+  pointer-events: auto;
+  transition: border-color .18s, box-shadow .18s, background .18s;
+}
+.node:hover {
+  background: linear-gradient(160deg, var(--card-hover-1), var(--card-hover-2));
+  border-color: var(--border-hover);
+  box-shadow: 0 1px 0 rgba(255,255,255,0.06) inset, 0 16px 36px -10px rgba(0,0,0,0.65), 0 3px 8px rgba(0,0,0,0.3);
+}
+.node.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset, 0 0 0 4px var(--accent-soft), 0 16px 40px -10px rgba(139,107,255,0.35);
+}
+.node textarea {
+  width: 100%; background: transparent; border: none; outline: none;
+  color: inherit; font: inherit; font-size: 14px; line-height: 1.5;
+  resize: none; overflow: hidden; min-height: 20px; cursor: text;
+}
+.node textarea::placeholder { color: var(--muted); }
+.node .handle {
+  position: absolute; top: 6px; left: 6px;
+  width: 22px; height: 18px;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--muted); font-size: 13px; letter-spacing: 2px;
+  cursor: move; border-radius: 5px; font-family: monospace;
+  transition: color .15s, background .15s;
+}
+.node .handle:hover { color: var(--text-dim); background: rgba(255,255,255,0.06); }
+.node .del {
+  position: absolute; top: 5px; right: 5px;
+  width: 22px; height: 22px; background: transparent; color: var(--muted);
+  border: none; border-radius: 6px; font-size: 16px; line-height: 1; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: color .15s, background .15s;
+}
+.node .del:hover { color: #ff6b8a; background: rgba(255,107,138,0.12); }
+.node .port {
+  position: absolute; right: -8px; top: 50%;
+  width: 16px; height: 16px; margin-top: -8px;
+  background: linear-gradient(135deg, var(--accent), #6a4de0);
+  border: 2px solid var(--bg-1); border-radius: 50%; cursor: crosshair;
+  box-shadow: 0 0 0 0 var(--accent-glow);
+  transition: transform .15s, box-shadow .25s;
+}
+.node .port:hover { transform: scale(1.35); box-shadow: 0 0 0 6px var(--accent-soft); }
+
+.thread { stroke: url(#threadGradient); stroke-width: 1.9; fill: none; stroke-linecap: round; opacity: 0.92; filter: drop-shadow(0 0 3px rgba(139,107,255,0.35)); transition: opacity .15s; }
+.thread-hit { stroke: transparent; stroke-width: 22; fill: none; pointer-events: stroke; cursor: pointer; }
+.thread-hit:hover + .thread { opacity: 1; filter: drop-shadow(0 0 6px rgba(255,107,138,0.55)); }
+.thread-temp { stroke: var(--accent); stroke-width: 1.9; fill: none; stroke-dasharray: 5 6; opacity: 0.75; pointer-events: none; }
+
+#toolbar { position: fixed; top: 18px; left: 18px; display: flex; gap: 8px; z-index: 100; flex-wrap: wrap; max-width: calc(100vw - 200px); }
+#toolbar button {
+  background: rgba(35,35,55,0.7); color: var(--text);
+  border: 1px solid var(--border); padding: 9px 14px;
+  border-radius: 10px; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 500;
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  box-shadow: 0 1px 0 rgba(255,255,255,0.05) inset, 0 4px 14px rgba(0,0,0,0.25);
+  transition: background .15s, border-color .15s, transform .1s;
+}
+#toolbar button:hover { background: rgba(48,48,72,0.85); border-color: var(--border-hover); }
+#toolbar button:active { transform: translateY(1px); }
+#toolbar button.danger:hover { border-color: #ff6b8a; color: #ff6b8a; }
+#toolbar button.primary {
+  background: linear-gradient(135deg, var(--accent), #6a4de0);
+  border-color: transparent; color: #fff;
+  box-shadow: 0 6px 18px -4px var(--accent-glow);
+}
+#toolbar button.primary:hover { background: linear-gradient(135deg, #9b7fff, #7a5ce8); border-color: transparent; }
+
+#saveBadge {
+  position: fixed; top: 18px; right: 18px;
+  background: rgba(110,231,160,0.14); color: #7df0b0;
+  padding: 9px 16px; border-radius: 10px;
+  font-size: 13px; font-weight: 500;
+  border: 1px solid rgba(110,231,160,0.22);
+  backdrop-filter: blur(12px);
+  opacity: 0; transform: translateY(-6px);
+  transition: opacity .3s, transform .3s;
+  pointer-events: none; z-index: 100;
+}
+#saveBadge.show { opacity: 1; transform: translateY(0); }
+
+#hint {
+  position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+  background: rgba(30,30,46,0.72); padding: 9px 18px;
+  border-radius: 10px; color: var(--text-dim); font-size: 12.5px;
+  border: 1px solid var(--border);
+  backdrop-filter: blur(12px); pointer-events: none;
+  white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,0.25);
+  max-width: 90vw; overflow: hidden; text-overflow: ellipsis;
+}
+#status {
+  position: fixed; bottom: 64px; left: 50%;
+  transform: translateX(-50%) translateY(6px);
+  background: rgba(110,231,160,0.14); color: #7df0b0;
+  padding: 7px 16px; border-radius: 10px;
+  font-size: 13px; font-weight: 500;
+  border: 1px solid rgba(110,231,160,0.22);
+  opacity: 0; transition: opacity .3s, transform .3s;
+  pointer-events: none; z-index: 100;
+}
+#status.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+#status.err { background: rgba(255,107,138,0.14); color: #ff8aa3; border-color: rgba(255,107,138,0.28); }
+
+.modal-overlay {
+  position: fixed; inset: 0; background: rgba(8,8,16,0.72);
+  backdrop-filter: blur(6px); z-index: 200;
+  display: flex; align-items: center; justify-content: center;
+  opacity: 0; pointer-events: none; transition: opacity .2s;
+}
+.modal-overlay.show { opacity: 1; pointer-events: auto; }
+.modal {
+  background: linear-gradient(160deg, #26263e, #1e1e33);
+  border: 1px solid var(--border); border-radius: 16px;
+  padding: 24px; width: 360px; max-width: 90vw;
+  box-shadow: 0 24px 60px rgba(0,0,0,0.7);
+  transform: scale(0.96); transition: transform .2s;
+}
+.modal-overlay.show .modal { transform: scale(1); }
+.modal h3 { margin: 0 0 6px; font-size: 16px; }
+.modal p { margin: 0 0 16px; color: var(--text-dim); font-size: 13px; line-height: 1.5; }
+.modal input {
+  width: 100%; background: rgba(15,15,26,0.6); color: var(--text);
+  border: 1px solid var(--border); border-radius: 9px;
+  padding: 11px 13px; font: inherit; font-size: 14px;
+  outline: none; margin-bottom: 16px;
+}
+.modal input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.modal-actions button {
+  padding: 9px 18px; border-radius: 9px; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 500;
+  background: rgba(255,255,255,0.06); color: var(--text);
+  border: 1px solid var(--border);
+  transition: background .15s, border-color .15s;
+}
+.modal-actions button:hover { background: rgba(255,255,255,0.1); }
+.modal-actions button.primary {
+  background: linear-gradient(135deg, var(--accent), #6a4de0);
+  border-color: transparent; color: #fff;
+}
+</style>
+</head>
+<body>
+<div id="viewport">
+  <div id="bg-grid"></div>
+  <svg id="svg">
+    <defs>
+      <linearGradient id="threadGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#9d82ff" />
+        <stop offset="100%" stop-color="#6a4de0" />
+      </linearGradient>
+    </defs>
+    <g id="svgGroup"></g>
+  </svg>
+  <div id="nodesLayer"></div>
+</div>
+
+<div id="toolbar">
+  <button id="btnAdd" class="primary">+ Мысль</button>
+  <button id="btnReset">⌖ Центр</button>
+  <button id="btnCopy">📋 Скопировать</button>
+  <button id="btnExport">💾 Экспорт</button>
+  <button id="btnEncrypt">🔒 Шифр</button>
+  <button id="btnImport">📂 Импорт</button>
+  <button id="btnClear" class="danger">🗑</button>
+</div>
+
+<div id="saveBadge">✓ Сохранено</div>
+<div id="hint">Двойной клик — мысль · ⠿ — двигать · ● — соединить · Двойной клик по нити — удалить</div>
+<div id="status"></div>
+
+<input type="file" id="fileInput" accept=".json,application/json" style="display:none" />
+
+<div class="modal-overlay" id="pwdModal">
+  <div class="modal">
+    <h3 id="pwdTitle">Пароль</h3>
+    <p id="pwdText">Введите пароль для шифрования файла.</p>
+    <input type="password" id="pwdInput" autocomplete="off" />
+    <div class="modal-actions">
+      <button id="pwdCancel">Отмена</button>
+      <button id="pwdOk" class="primary">OK</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const viewport = document.getElementById('viewport');
+const svgGroup = document.getElementById('svgGroup');
+const nodesLayer = document.getElementById('nodesLayer');
+const statusEl = document.getElementById('status');
+const saveBadge = document.getElementById('saveBadge');
+const fileInput = document.getElementById('fileInput');
+
+const STORAGE_KEY = 'mindboard_v3';
+let nodes = [], edges = [];
+let pan = { x: 120, y: 120 }, zoom = 1;
+const nodeEls = new Map(), edgeEls = new Map();
+let draggedNode = null, dragStart = null, connecting = null, panStart = null, selectedNodeId = null;
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+function showStatus(msg, isErr = false) {
+  statusEl.textContent = msg;
+  statusEl.classList.toggle('err', isErr);
+  statusEl.classList.add('show');
+  clearTimeout(showStatus._t);
+  showStatus._t = setTimeout(() => statusEl.classList.remove('show'), 2200);
+}
+
+function flashSaved() {
+  saveBadge.classList.add('show');
+  clearTimeout(flashSaved._t);
+  flashSaved._t = setTimeout(() => saveBadge.classList.remove('show'), 1400);
+}
+
+function save() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ nodes, edges, pan, zoom, savedAt: Date.now() }));
+    flashSaved();
+  } catch (e) {
+    if (e.name === 'QuotaExceededError') {
+      showStatus('Хранилище переполнено — сделайте экспорт', true);
+    } else {
+      showStatus('Не удалось сохранить', true);
+    }
+  }
+}
+
+function load() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return false;
+    const d = JSON.parse(raw);
+    nodes = d.nodes || [];
+    edges = d.edges || [];
+    if (d.pan) pan = d.pan;
+    if (d.zoom) zoom = d.zoom;
+    return nodes.length > 0;
+  } catch (e) { return false; }
+}
+
+function applyTransform() {
+  nodesLayer.style.transform = `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`;
+  svgGroup.setAttribute('transform', `translate(${pan.x} ${pan.y}) scale(${zoom})`);
+}
+function screenToWorld(cx, cy) {
+  const r = viewport.getBoundingClientRect();
+  return { x: (cx - r.left - pan.x) / zoom, y: (cy - r.top - pan.y) / zoom };
+}
+function autoResize(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = ta.scrollHeight + 'px';
+}
+
+function createNodeElement(node) {
+  const el = document.createElement('div');
+  el.className = 'node';
+  el.dataset.id = node.id;
+  el.style.left = node.x + 'px';
+  el.style.top = node.y + 'px';
+
+  const handle = document.createElement('div');
+  handle.className = 'handle'; handle.textContent = '⠿'; handle.title = 'Перетащить';
+
+  const del = document.createElement('button');
+  del.className = 'del'; del.textContent = '×'; del.title = 'Удалить';
+
+  const ta = document.createElement('textarea');
+  ta.className = 'text'; ta.value = node.text; ta.placeholder = 'Мысль...'; ta.rows = 1;
+
+  const port = document.createElement('div');
+  port.className = 'port'; port.title = 'Потяни к другой мысли';
+
+  el.append(handle, del, ta, port);
+
+  handle.addEventListener('mousedown', e => { e.stopPropagation(); startNodeDrag(node, e); });
+  del.addEventListener('click', e => { e.stopPropagation(); deleteNode(node.id); });
+  el.addEventListener('mousedown', e => {
+    if (e.target === ta || e.target === del || e.target === handle || e.target === port) return;
+    e.stopPropagation(); startNodeDrag(node, e);
+  });
+  ta.addEventListener('mousedown', e => e.stopPropagation());
+  ta.addEventListener('click', e => e.stopPropagation());
+  ta.addEventListener('input', () => { node.text = ta.value; autoResize(ta); renderEdges(); save(); });
+  ta.addEventListener('focus', () => { selectNode(node.id); el.classList.add('selected'); });
+  ta.addEventListener('blur', () => el.classList.remove('selected'));
+  port.addEventListener('mousedown', e => { e.stopPropagation(); startConnect(node, e); });
+
+  nodesLayer.appendChild(el);
+  nodeEls.set(node.id, el);
+  requestAnimationFrame(() => { autoResize(ta); renderEdges(); });
+  return el;
+}
+
+function renderNodes() {
+  const ids = new Set(nodes.map(n => n.id));
+  for (const [id, el] of nodeEls) if (!ids.has(id)) { el.remove(); nodeEls.delete(id); }
+  for (const n of nodes) {
+    let el = nodeEls.get(n.id);
+    if (!el) el = createNodeElement(n);
+    else {
+      el.style.left = n.x + 'px';
+      el.style.top = n.y + 'px';
+      const ta = el.querySelector('textarea');
+      if (ta.value !== n.text) ta.value = n.text;
+    }
+  }
+}
+
+function selectNode(id) {
+  if (selectedNodeId && selectedNodeId !== id) {
+    const old = nodeEls.get(selectedNodeId);
+    if (old) old.classList.remove('selected');
+  }
+  selectedNodeId = id;
+}
+
+function deleteNode(id) {
+  nodes = nodes.filter(n => n.id !== id);
+  edges = edges.filter(e => e.from !== id && e.to !== id);
+  save(); renderAll();
+}
+
+function startNodeDrag(node, e) {
+  e.preventDefault();
+  draggedNode = node;
+  dragStart = { mx: e.clientX, my: e.clientY, nx: node.x, ny: node.y };
+  document.addEventListener('mousemove', onNodeDragMove);
+  document.addEventListener('mouseup', onNodeDragUp);
+  selectNode(node.id);
+}
+function onNodeDragMove(e) {
+  if (!draggedNode) return;
+  draggedNode.x = dragStart.nx + (e.clientX - dragStart.mx) / zoom;
+  draggedNode.y = dragStart.ny + (e.clientY - dragStart.my) / zoom;
+  const el = nodeEls.get(draggedNode.id);
+  if (el) { el.style.left = draggedNode.x + 'px'; el.style.top = draggedNode.y + 'px'; }
+  renderEdges();
+}
+function onNodeDragUp() {
+  if (draggedNode) { save(); draggedNode = null; dragStart = null; }
+  document.removeEventListener('mousemove', onNodeDragMove);
+  document.removeEventListener('mouseup', onNodeDragUp);
+}
+
+function startConnect(fromNode, e) {
+  e.preventDefault();
+  const tempPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  tempPath.setAttribute('class', 'thread-temp');
+  svgGroup.appendChild(tempPath);
+  connecting = { from: fromNode, tempPath };
+  document.addEventListener('mousemove', onConnectMove);
+  document.addEventListener('mouseup', onConnectUp);
+  onConnectMove(e);
+}
+function onConnectMove(e) {
+  if (!connecting) return;
+  const world = screenToWorld(e.clientX, e.clientY);
+  const from = connecting.from;
+  const el = nodeEls.get(from.id);
+  const w = el ? el.offsetWidth : 224, h = el ? el.offsetHeight : 60;
+  const start = { x: from.x + w, y: from.y + h / 2 };
+  const end = world;
+  const mx = (start.x + end.x) / 2, my = (start.y + end.y) / 2;
+  const len = Math.hypot(end.x - start.x, end.y - start.y);
+  const sag = Math.min(18, len * 0.10);
+  connecting.tempPath.setAttribute('d', `M ${start.x} ${start.y} Q ${mx} ${my + sag} ${end.x} ${end.y}`);
+}
+function onConnectUp(e) {
+  if (!connecting) return;
+  const from = connecting.from;
+  connecting.tempPath.remove();
+  connecting = null;
+  document.removeEventListener('mousemove', onConnectMove);
+  document.removeEventListener('mouseup', onConnectUp);
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  const nodeEl = el && el.closest('.node');
+  if (!nodeEl) return;
+  const toId = nodeEl.dataset.id;
+  if (!toId || toId === from.id) return;
+  if (edges.some(ed => (ed.from === from.id && ed.to === toId) || (ed.from === toId && ed.to === from.id))) return;
+  edges.push({ id: uid(), from: from.id, to: toId });
+  save(); renderEdges();
+}
+
+function rectExit(cx, cy, w, h, dx, dy) {
+  if (dx === 0 && dy === 0) return { x: cx, y: cy };
+  const hw = w / 2, hh = h / 2;
+  const tx = dx !== 0 ? hw / Math.abs(dx) : Infinity;
+  const ty = dy !== 0 ? hh / Math.abs(dy) : Infinity;
+  const t = Math.min(tx, ty);
+  return { x: cx + dx * t, y: cy + dy * t };
+}
+function edgePath(a, b) {
+  const ea = nodeEls.get(a.id), eb = nodeEls.get(b.id);
+  const wa = ea ? ea.offsetWidth : 224, ha = ea ? ea.offsetHeight : 60;
+  const wb = eb ? eb.offsetWidth : 224, hb = eb ? eb.offsetHeight : 60;
+  const ac = { x: a.x + wa / 2, y: a.y + ha / 2 };
+  const bc = { x: b.x + wb / 2, y: b.y + hb / 2 };
+  const dx = bc.x - ac.x, dy = bc.y - ac.y;
+  const p1 = rectExit(ac.x, ac.y, wa, ha, dx, dy);
+  const p2 = rectExit(bc.x, bc.y, wb, hb, -dx, -dy);
+  const mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+  const len = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  const sag = Math.min(20, len * 0.10);
+  return `M ${p1.x} ${p1.y} Q ${mx} ${my + sag} ${p2.x} ${p2.y}`;
+}
+function renderEdges() {
+  const nodeMap = new Map(nodes.map(n => [n.id, n]));
+  const valid = edges.filter(e => nodeMap.has(e.from) && nodeMap.has(e.to));
+  const activeIds = new Set(valid.map(e => e.id));
+  for (const [id, els] of edgeEls) if (!activeIds.has(id)) { els.g.remove(); edgeEls.delete(id); }
+  for (const e of valid) {
+    const d = edgePath(nodeMap.get(e.from), nodeMap.get(e.to));
+    let els = edgeEls.get(e.id);
+    if (!els) {
+      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      g.dataset.id = e.id;
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('class', 'thread');
+      const hit = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      hit.setAttribute('class', 'thread-hit');
+      hit.addEventListener('dblclick', ev => {
+        ev.stopPropagation();
+        edges = edges.filter(x => x.id !== e.id);
+        save(); renderEdges();
+      });
+      g.append(hit, path);
+      svgGroup.appendChild(g);
+      els = { g, path, hit };
+      edgeEls.set(e.id, els);
+    }
+    els.path.setAttribute('d', d);
+    els.hit.setAttribute('d', d);
+  }
+}
+
+viewport.addEventListener('mousedown', e => {
+  if (e.target.closest('.node') || e.target.closest('.thread-hit')) return;
+  panStart = { mx: e.clientX, my: e.clientY, px: pan.x, py: pan.y };
+  viewport.classList.add('panning');
+  document.addEventListener('mousemove', onPanMove);
+  document.addEventListener('mouseup', onPanUp);
+});
+function onPanMove(e) {
+  if (!panStart) return;
+  pan.x = panStart.px + (e.clientX - panStart.mx);
+  pan.y = panStart.py + (e.clientY - panStart.my);
+  applyTransform();
+}
+function onPanUp() {
+  panStart = null;
+  viewport.classList.remove('panning');
+  document.removeEventListener('mousemove', onPanMove);
+  document.removeEventListener('mouseup', onPanUp);
+  save();
+}
+viewport.addEventListener('wheel', e => {
+  if (e.target.closest('.node textarea')) return;
+  e.preventDefault();
+  const factor = e.deltaY > 0 ? 0.9 : 1.1;
+  const nz = Math.min(2.5, Math.max(0.25, zoom * factor));
+  if (nz === zoom) return;
+  const r = viewport.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  const wx = (mx - pan.x) / zoom, wy = (my - pan.y) / zoom;
+  zoom = nz;
+  pan.x = mx - wx * zoom;
+  pan.y = my - wy * zoom;
+  applyTransform(); save();
+}, { passive: false });
+viewport.addEventListener('dblclick', e => {
+  if (e.target.closest('.node') || e.target.closest('.thread-hit')) return;
+  const world = screenToWorld(e.clientX, e.clientY);
+  const node = { id: uid(), x: world.x - 112, y: world.y - 32, text: '' };
+  nodes.push(node);
+  renderNodes(); renderEdges(); save();
+  const el = nodeEls.get(node.id);
+  if (el) el.querySelector('textarea').focus();
+});
+
+document.getElementById('btnAdd').addEventListener('click', () => {
+  const r = viewport.getBoundingClientRect();
+  const wx = (r.width / 2 - pan.x) / zoom, wy = (r.height / 2 - pan.y) / zoom;
+  const j = () => (Math.random() - 0.5) * 60;
+  const node = { id: uid(), x: wx - 112 + j(), y: wy - 32 + j(), text: '' };
+  nodes.push(node);
+  renderNodes(); renderEdges(); save();
+  const el = nodeEls.get(node.id);
+  if (el) el.querySelector('textarea').focus();
+});
+document.getElementById('btnReset').addEventListener('click', () => {
+  if (nodes.length === 0) { pan = { x: 120, y: 120 }; zoom = 1; }
+  else {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const n of nodes) {
+      const el = nodeEls.get(n.id);
+      const w = el ? el.offsetWidth : 224, h = el ? el.offsetHeight : 60;
+      minX = Math.min(minX, n.x); minY = Math.min(minY, n.y);
+      maxX = Math.max(maxX, n.x + w); maxY = Math.max(maxY, n.y + h);
+    }
+    const r = viewport.getBoundingClientRect();
+    const pad = 110;
+    const sx = (r.width - pad * 2) / (maxX - minX || 1);
+    const sy = (r.height - pad * 2) / (maxY - minY || 1);
+    zoom = Math.min(1.5, Math.max(0.3, Math.min(sx, sy)));
+    pan.x = (r.width - (maxX - minX) * zoom) / 2 - minX * zoom;
+    pan.y = (r.height - (maxY - minY) * zoom) / 2 - minY * zoom;
+  }
+  applyTransform(); save();
+});
+document.getElementById('btnCopy').addEventListener('click', async () => {
+  if (nodes.length === 0) return showStatus('Пока пусто', true);
+  let out = '';
+  nodes.forEach((n, i) => {
+    const text = n.text.trim() || '(без текста)';
+    out += `${i + 1}. ${text}\n`;
+    const idxs = edges.filter(e => e.from === n.id)
+      .map(e => nodes.findIndex(x => x.id === e.to) + 1).filter(x => x > 0);
+    if (idxs.length) out += `   → ${idxs.join(', ')}\n`;
+  });
+  try { await navigator.clipboard.writeText(out); showStatus('Скопировано!'); }
+  catch { const ta = document.createElement('textarea'); ta.value = out; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta); showStatus('Скопировано!'); }
+});
+document.getElementById('btnClear').addEventListener('click', () => {
+  if (!confirm('Удалить все мысли и связи?')) return;
+  nodes = []; edges = [];
+  save(); renderAll();
+});
+
+// ── Экспорт / импорт / шифрование ──
+function download(filename, content, type = 'application/json') {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function boardData() {
+  return { nodes, edges, pan, zoom, savedAt: Date.now(), version: 3 };
+}
+
+document.getElementById('btnExport').addEventListener('click', () => {
+  const json = JSON.stringify(boardData(), null, 2);
+  const stamp = new Date().toISOString().slice(0, 10);
+  download(`mindboard-${stamp}.json`, json);
+  showStatus('Файл сохранён');
+});
+
+async function encryptBoard(data, password) {
+  const enc = new TextEncoder();
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 200000, hash: 'SHA-256' },
+    keyMaterial, { name: 'AES-GCM', length: 256 }, false, ['encrypt']
+  );
+  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(data)));
+  const combined = new Uint8Array(16 + 12 + ciphertext.byteLength);
+  combined.set(salt, 0); combined.set(iv, 16); combined.set(new Uint8Array(ciphertext), 28);
+  let bin = ''; for (let i = 0; i < combined.length; i++) bin += String.fromCharCode(combined[i]);
+  return 'MINDENC:' + btoa(bin);
+}
+
+async function decryptBoard(text, password) {
+  if (!text.startsWith('MINDENC:')) throw new Error('Not encrypted');
+  const bin = atob(text.slice(8));
+  const combined = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) combined[i] = bin.charCodeAt(i);
+  const salt = combined.slice(0, 16);
+  const iv = combined.slice(16, 28);
+  const ciphertext = combined.slice(28);
+  const enc = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 200000, hash: 'SHA-256' },
+    keyMaterial, { name: 'AES-GCM', length: 256 }, false, ['decrypt']
+  );
+  const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
+  return JSON.parse(new TextDecoder().decode(plaintext));
+}
+
+// простой модал для пароля
+const pwdModal = document.getElementById('pwdModal');
+const pwdInput = document.getElementById('pwdInput');
+const pwdTitle = document.getElementById('pwdTitle');
+const pwdText = document.getElementById('pwdText');
+let pwdResolve = null;
+function askPassword(title, text) {
+  pwdTitle.textContent = title;
+  pwdText.textContent = text;
+  pwdInput.value = '';
+  pwdModal.classList.add('show');
+  setTimeout(() => pwdInput.focus(), 100);
+  return new Promise(res => { pwdResolve = res; });
+}
+function closePwd(val) {
+  pwdModal.classList.remove('show');
+  if (pwdResolve) { pwdResolve(val); pwdResolve = null; }
+}
+document.getElementById('pwdOk').addEventListener('click', () => closePwd(pwdInput.value || null));
+document.getElementById('pwdCancel').addEventListener('click', () => closePwd(null));
+pwdInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter') closePwd(pwdInput.value || null);
+  if (e.key === 'Escape') closePwd(null);
+});
+
+document.getElementById('btnEncrypt').addEventListener('click', async () => {
+  if (nodes.length === 0) return showStatus('Пока пусто', true);
+  const pwd = await askPassword('Зашифровать доску', 'Введите пароль. Без него файл не расшифровать — сохраните его в надёжном месте.');
+  if (!pwd) return;
+  if (pwd.length < 6) return showStatus('Пароль минимум 6 символов', true);
+  try {
+    const encrypted = await encryptBoard(boardData(), pwd);
+    const stamp = new Date().toISOString().slice(0, 10);
+    download(`mindboard-${stamp}.mindenc`, encrypted, 'application/octet-stream');
+    showStatus('Зашифрованный файл сохранён');
+  } catch (e) { showStatus('Ошибка шифрования', true); }
+});
+
+document.getElementById('btnImport').addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const text = await file.text();
+  let data;
+  try {
+    if (text.startsWith('MINDENC:')) {
+      const pwd = await askPassword('Расшифровать файл', 'Введите пароль, которым был зашифрован файл.');
+      if (!pwd) { e.target.value = ''; return; }
+      data = await decryptBoard(text, pwd);
+    } else {
+      data = JSON.parse(text);
+    }
+  } catch (err) {
+    showStatus(err.message === 'Not encrypted' ? 'Неверный файл' : 'Неверный пароль или повреждённый файл', true);
+    e.target.value = '';
+    return;
+  }
+  if (!data.nodes || !Array.isArray(data.nodes)) {
+    showStatus('Неверный формат файла', true);
+    e.target.value = '';
+    return;
+  }
+  if (!confirm(`Загрузить ${data.nodes.length} мыслей? Текущая доска будет заменена.`)) {
+    e.target.value = '';
+    return;
+  }
+  nodes = data.nodes; edges = data.edges || [];
+  if (data.pan) pan = data.pan;
+  if (data.zoom) zoom = data.zoom;
+  save(); renderAll();
+  showStatus('Доска загружена');
+  e.target.value = '';
+});
+
+function renderAll() { renderNodes(); renderEdges(); applyTransform(); }
+window.addEventListener('resize', renderEdges);
+window.addEventListener('beforeunload', () => save());
+
+// старт
+const hadData = load();
+if (!hadData) {
+  const a = { id: uid(), x: 140, y: 140, text: 'Главная идея' };
+  const b = { id: uid(), x: 480, y: 240, text: 'Развитие мысли' };
+  const c = { id: uid(), x: 200, y: 380, text: 'Ещё одна ветка' };
+  nodes.push(a, b, c);
+  edges.push({ id: uid(), from: a.id, to: b.id }, { id: uid(), from: a.id, to: c.id });
+  save();
+}
+renderAll();
+
+document.addEventListener('selectstart', e => {
+  if (draggedNode || connecting || panStart) e.preventDefault();
+});
+</script>
+</body>
+</html>
